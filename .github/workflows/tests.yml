@@ -3,10 +3,6 @@ name: tests
 on:
   pull_request:
   workflow_dispatch:
-    inputs:
-      cylc_rose_ref:
-        description: The cylc-rose branch to test against
-        required: false
   push:
     branches: [master]
   schedule:
@@ -30,7 +26,9 @@ jobs:
     timeout-minutes: 5
     strategy:
       matrix:
-        python-version: ['3.12', '3']
+        python-version: ['3']
+        action-version: ['v1', 'v2']
+        cylc_rose_ref: ['1.9.x', 'master']
       fail-fast: false
     env:
       PYTEST_ADDOPTS: --cov --cov-append --color=yes
@@ -38,7 +36,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.cylc_rose_ref || github.ref }}
+          repository: cylc/cylc-rose
+          ref: ${{ matrix.cylc_rose_ref }}
 
       - name: Configure Python
         uses: mamba-org/setup-micromamba@v3
@@ -50,9 +49,9 @@ jobs:
             python=${{ matrix.python-version }}
 
       - name: Install
+        if: matrix.action-version == 'v1'
         uses: cylc/release-actions/install-cylc-components@v1
         with:
-          branch: ${{ inputs.cylc_rose_ref || '' }}
           cylc_flow: true
           cylc_flow_opts: ''
           metomi_rose: true
@@ -60,63 +59,30 @@ jobs:
           local_source: .[tests]
           editable_installations: true
 
+      - name: Install
+        if: matrix.action-version == 'v2'
+        uses: MetRonnie/release-actions/install-cylc-components@rework-pick-compat-branches
+        with:
+          local_source: .[tests]
+          editable_installations: true
+
       - run: pip list
 
-      - name: Checkout FCM
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ github.event.inputs.fcm_repo || 'metomi/fcm' }}
-          ref: ${{ github.event.inputs.fcm_ref || 'master' }}
-          path: 'fcm'
-
-      - name: Install FCM
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            subversion \
-            build-essential \
-            gfortran \
-            libxml-parser-perl \
-            libconfig-inifiles-perl \
-            libdbi-perl \
-            libdbd-sqlite3-perl
-
-          # prepend FCM bin to $PATH
-          FCM_PATH="$GITHUB_WORKSPACE/fcm/bin"
-          # the github actions way (needed for cylc jobs)
-          echo "$FCM_PATH" >> "${GITHUB_PATH}"
-          # the bashrc way (needed for subsequent gh action steps)
-          echo "export PATH=\"$FCM_PATH:\$PATH\"" >> "$HOME/.bashrc"
-
-      - name: Test
-        run: |
-          pytest -n 5 tests/
-
-      - name: Doctest
-        run: |
-          # note: not configuring this via a pytest.ini file
-          # due to strange behaviour when using --doctest-modules
-          # in the tests/ directory
-          pytest --doctest-modules cylc/
-
-      - name: Coverage report
-        run: |
-          coverage xml
-          coverage report
-
-      - name: Upload coverage artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage_py-${{ matrix.python-version }}
-          path: coverage.xml
-          retention-days: 4
 
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    strategy:
+      matrix:
+        action-version: ['v1', 'v2']
+        cylc_rose_ref: ['1.9.x', 'master']
+      fail-fast: false
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          repository: cylc/cylc-rose
+          ref: ${{ matrix.cylc_rose_ref }}
 
       - name: Configure Python
         uses: mamba-org/setup-micromamba@v3
@@ -128,43 +94,27 @@ jobs:
             python=${{ matrix.python-version }}
 
       - name: install libs
+        if: matrix.action-version == 'v1'
         uses: cylc/release-actions/install-cylc-components@v1
         with:
           cylc_flow: true
           cylc_flow_opts: ''
           metomi_rose: true
           metomi_rose_opts: ''
+          local_source: '.[lint]'
 
-      - name: Install cylc-rose
-        run: |
-          pip install .[lint]
-
-      - name: Style
-        run: flake8
-
-      - name: Mypy
-        run: mypy
-
-      - name: Towncrier - draft changelog
-        uses: cylc/release-actions/towncrier-draft@v1
-
-  codecov:
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Download coverage artifacts
-        uses: actions/download-artifact@v8
-
-      - name: Codecov upload
-        uses: codecov/codecov-action@v7
+      - name: install libs
+        if: matrix.action-version == 'v2'
+        uses: MetRonnie/release-actions/install-cylc-components@rework-pick-compat-branches
         with:
-          name: ${{ github.workflow }}
-          fail_ci_if_error: true
-          verbose: true
-          # Token not required for public repos, but avoids upload failure due
-          # to rate-limiting (but not for PRs opened from forks)
-          token: ${{ secrets.CODECOV_TOKEN }}
+          local_source: '.[lint]'
+
+      - parallel:
+        - name: Style
+          run: flake8
+
+        - name: Mypy
+          run: mypy
+
+        - name: Towncrier - draft changelog
+          uses: cylc/release-actions/towncrier-draft@v1
